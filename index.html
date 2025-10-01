@@ -1,0 +1,1177 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Diagnóstico Legal - Morales Nuño & Asociados</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+        /* Estilos principales: Fondo Azul Oscuro */
+        body {
+            background-color: #021c39; /* Color azul oscuro */
+            color: #E0E0E0; /* Texto claro para contraste */
+        }
+        /* Asegurar que el texto dentro de los cards sea oscuro para legibilidad */
+        .card-text-dark {
+            color: #374151; /* gray-700 de Tailwind */
+        }
+        .legal-acordeon {
+            transition: max-height 0.3s ease-out;
+            overflow: hidden;
+            max-height: 0;
+        }
+        .legal-acordeon.open {
+            max-height: 500px; /* Suficiente para expandir el contenido */
+        }
+        /* ESTILOS DEL MODAL */
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-color: rgba(0, 0, 0, 0.7);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000; /* Asegura que esté por encima de todo */
+        }
+        .modal-content {
+            background-color: #ffffff;
+            padding: 2rem;
+            border-radius: 0.75rem;
+            max-width: 90%;
+            max-height: 90%;
+            overflow-y: auto;
+            position: relative;
+        }
+        /* Estilos para impresión/PDF */
+        @media print {
+            .no-print {
+                display: none;
+            }
+            .print-area {
+                width: 100%;
+                margin: 0;
+                padding: 20px;
+                box-shadow: none;
+                border: none;
+                background-color: #ffffff; 
+                color: #000000; 
+            }
+            .print-area h1, .print-area h2, .print-area p, .print-area span, .print-area label {
+                color: #000000 !important;
+            }
+            .print-only {
+                display: block !important;
+            }
+            .toggle-container {
+                display: none; 
+            }
+            .legal-acordeon {
+                display: block !important; 
+                max-height: fit-content !important;
+            }
+            .bg-white, .bg-gray-50, .bg-red-50, .bg-green-50 {
+                background-color: #ffffff !important;
+                border: 1px solid #e5e7eb; 
+            }
+            .text-red-700, .text-green-700, .text-orange-500, .text-yellow-500, .text-blue-700, .text-indigo-500 {
+                color: #000000 !important; 
+            }
+            .border-b {
+                border-color: #d1d5db !important;
+            }
+        }
+        .print-only {
+            display: none;
+        }
+    </style>
+</head>
+<body className="font-sans min-h-screen p-4 sm:p-8">
+
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useMemo } = React;
+
+        // FUNCIÓN PARA OBTENER LA FECHA DINÁMICA
+        const getCurrentDate = () => {
+            const date = new Date();
+            const options = { year: 'numeric', month: 'long', day: 'numeric' };
+            const formattedDate = date.toLocaleDateString('es-MX', options);
+            return formattedDate.replace(/ de /g, ', ');
+        };
+
+        // --- CONSTANTES (VALORES ACTUALIZADOS) ---
+        const UMA_VALUE = 113.14; // Valor de la UMA 2025
+        const MIN_SALARY_MXN = 8364.00; // Salario Mínimo Mensual General 2025 (278.80 * 30)
+        const PROMEDIO_SALARY_MXN = 15000; // Sueldo Promedio Mensual Inicial (editable)
+
+        // Precios del Despacho (en MXN)
+        const PRECIO_CONTRATO_FIJO = 500;
+        const COSTO_MARCA_IMPI = 9500; 
+        const COSTO_AVISO_PRIVACIDAD = 0;
+        const COSTO_RIT = 3000; // Costo por Reglamento Interior de Trabajo
+
+        // Riesgos (Montos base para CÁLCULO)
+        const RIESGO_INDEMNIZACION_MESES = 3; 
+        const RIESGO_INDEMNIZACION_ANOS = 20; 
+        
+        // Fórmulas Promedio UMA (Min + Max) / 2
+        const MULTA_DC_PROMEDIO_UMA = 2625; 
+        const MULTA_RIT_PROMEDIO_UMA = 275; 
+        
+        // Riesgos Fijos (Montos estimados del despacho)
+        const RIESGO_MARCA_FIJO = 30000; 
+        const RIESGO_AVISO_FIJO = 50000;
+
+
+        // --- UTILIDADES Y FORMATO ---
+        const formatCurrency = (amount) => {
+            // Muestra guiones si el costo es 0 (cuando el cliente ya cumple)
+            return amount === 0 ? "—" : new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', minimumFractionDigits: 2 }).format(amount);
+        };
+        
+        // Para el subtotal, siempre se usa formato de moneda
+        const formatSubtotal = (amount) => {
+            return new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', minimumFractionDigits: 2 }).format(amount);
+        };
+
+        // --- COMPONENTE AUXILIAR InvestmentCheckbox (Definido fuera del componente principal) ---
+        const InvestmentCheckbox = ({ label, name, totalCostBase, costFinal, checked, onChange }) => {
+            
+            // Lógica visual: Si el costo final es 0, mostrar "CORTESÍA" o guiones
+            const isCourtesy = totalCostBase === 0 && name === 'checkAviso';
+            const displayValue = isCourtesy 
+                ? "CORTESÍA"
+                : (costFinal === 0 ? "—" : formatSubtotal(costFinal));
+
+            // El checkbox se deshabilita si es cortesía O si es un ítem de 0 (ya cumple)
+            const isDisabled = isCourtesy || (totalCostBase > 0 && costFinal === 0);
+            
+            return (
+                <div className="flex justify-between items-center py-2 border-b">
+                    <label className="flex items-center text-gray-700 card-text-dark text-sm space-x-2">
+                        <input
+                            type="checkbox"
+                            name={name}
+                            checked={checked}
+                            onChange={(e) => onChange(name, e.target.checked)}
+                            className="h-4 w-4 text-green-600 border-gray-300 rounded focus:ring-green-500"
+                            // El checkbox se deshabilita si es un ítem de cortesía o si no se necesita
+                            disabled={isDisabled}
+                        />
+                        <span className={costFinal === 0 && totalCostBase > 0 ? "text-gray-500 line-through" : ""}>
+                            {label}
+                        </span>
+                    </label>
+                    <span className="text-sm font-semibold">
+                        {displayValue}
+                    </span>
+                </div>
+            );
+        };
+        
+        // --- COMPONENTES AUXILIARES (DEFINIDOS AFUERA PARA EVITAR ERRORES) ---
+        const LegalModal = ({ title, content, onClose, isOpen }) => {
+            if (!isOpen) return null;
+
+            return (
+                <div className="modal-overlay no-print">
+                    <div className="modal-content card-text-dark">
+                        <button 
+                            onClick={onClose} 
+                            className="absolute top-2 right-2 text-3xl font-bold p-2 text-gray-500 hover:text-red-600 transition"
+                            title="Cerrar Ventana"
+                        >
+                            &times;
+                        </button>
+                        <h3 className="text-2xl font-bold text-gray-800 mb-4 border-b pb-2">{title}</h3>
+                        <div className="text-sm text-gray-700 space-y-4">
+                            {content}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const Card = ({ title, children, className = "" }) => (
+            <div className={`bg-white p-6 rounded-xl shadow-lg ${className}`}>
+                <h2 className="text-xl font-bold text-gray-800 mb-4 pb-2 card-text-dark">{title}
+                </h2>
+                {children}
+            </div>
+        );
+        
+        // Componente para el Contenido del Modal de Opciones de Pago (Simplificado)
+        const PaymentOptionsContent = ({ selectedOption, calculos, closeModal, handleOptionChange }) => {
+            const { 
+                presupuestoInversion, totalConDescuento5, montoDescuento5, 
+                totalConDescuento10, montoDescuento10, totalConDescuento15, 
+                montoDescuento15, pagoMensual3MSI 
+            } = calculos;
+            
+            return (
+                <div>
+                    <p className="text-md text-gray-800 mb-6 font-semibold">Inversión Total: <span className="text-green-700 text-xl">{formatSubtotal(presupuestoInversion)}</span></p>
+                    
+                    <div className="space-y-4">
+                        <h4 className="text-xl font-bold text-gray-800 border-b pb-2">Opciones de Contado (Descuento)</h4>
+                        
+                        {/* Descuento 5% */}
+                        <label 
+                            className={`flex items-center p-3 border rounded-lg hover:shadow-lg cursor-pointer transition 
+                                ${selectedOption === 'desc5' ? 'border-blue-600 bg-blue-100 shadow-xl' : 'border-gray-300 hover:bg-gray-50'}`}
+                            onClick={() => handleOptionChange('desc5')}
+                        >
+                            <div className="ml-3 flex-grow">
+                                <p className="font-semibold text-gray-900">5% de Descuento</p>
+                                <p className="text-sm text-gray-600">Salvarías {formatSubtotal(montoDescuento5)} - Total: <span className="text-indigo-700 font-extrabold">{formatSubtotal(totalConDescuento5)}</span></p>
+                            </div>
+                        </label>
+                        
+                        {/* Descuento 10% */}
+                        <label 
+                            className={`flex items-center p-3 border rounded-lg hover:shadow-lg cursor-pointer transition 
+                                ${selectedOption === 'desc10' ? 'border-blue-600 bg-blue-100 shadow-xl' : 'border-gray-300 hover:bg-gray-50'}`}
+                            onClick={() => handleOptionChange('desc10')}
+                        >
+                            <div className="ml-3 flex-grow">
+                                <p className="font-semibold text-gray-900">10% de Descuento</p>
+                                <p className="text-sm text-gray-600">Salvarías {formatSubtotal(montoDescuento10)} - Total: <span className="text-indigo-700 font-extrabold">{formatSubtotal(totalConDescuento10)}</span></p>
+                            </div>
+                        </label>
+
+                        {/* Descuento 15% */}
+                        <label 
+                            className={`flex items-center p-3 border rounded-lg hover:shadow-lg cursor-pointer transition 
+                                ${selectedOption === 'desc15' ? 'border-blue-600 bg-blue-100 shadow-xl' : 'border-gray-300 hover:bg-gray-50'}`}
+                            onClick={() => handleOptionChange('desc15')}
+                        >
+                            <div className="ml-3 flex-grow">
+                                <p className="font-semibold text-gray-900">15% de Descuento (¡Máximo Ahorro!)</p>
+                                <p className="text-sm text-gray-600">Salvarías {formatSubtotal(montoDescuento15)} - Total: <span className="text-indigo-700 font-extrabold">{formatSubtotal(totalConDescuento15)}</span></p>
+                            </div>
+                        </label>
+
+                        <h4 className="text-xl font-bold text-gray-800 border-b pb-2 pt-4">Opción de Crédito</h4>
+
+                        {/* Meses sin Intereses */}
+                        <label 
+                            className={`flex items-center p-3 border rounded-lg hover:shadow-lg cursor-pointer transition 
+                                ${selectedOption === 'msi3' ? 'border-blue-600 bg-blue-100 shadow-xl' : 'border-gray-300 hover:bg-gray-50'}`}
+                            onClick={() => handleOptionChange('msi3')}
+                        >
+                            <div className="ml-3 flex-grow">
+                                <p className="font-semibold text-gray-900">3 Meses Sin Intereses</p>
+                                <p className="text-sm text-gray-600">Pagas 3 cuotas de: <span className="text-indigo-700 font-extrabold">{formatSubtotal(pagoMensual3MSI)}</span></p>
+                            </div>
+                        </label>
+                    </div>
+                    
+                    {/* Mensaje de Redes Sociales, visible si NO hay opción seleccionada */}
+                    {!selectedOption && (
+                        <div className="text-center mt-6 p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
+                            <p className="text-sm font-bold text-yellow-700 mb-2">
+                                📢 ¡Promoción Exclusiva para Seguidores!
+                            </p>
+                            <p className="text-sm text-gray-700">
+                                Sigue nuestra cuenta en **Instagram** para aplicar estas opciones de pago. ¡Te esperamos!
+                            </p>
+                            <a href="https://www.instagram.com/moralesnunoasociados" target="_blank" className="text-indigo-600 font-semibold hover:underline mt-2 inline-block">
+                                ➡️ Seguir @MoralesNunoAsociados
+                            </a>
+                        </div>
+                    )}
+
+                    {/* El botón de confirmar ahora es un botón de CTA si la opción está seleccionada */}
+                    {selectedOption && (
+                        <button
+                            onClick={() => { alert("¡Excelente! Nos pondremos en contacto contigo para procesar tu opción de pago."); closeModal(); }}
+                            className="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-4 rounded-xl shadow-lg transition duration-150 mt-6"
+                        >
+                            Finalizar y Solicitar Pago
+                        </button>
+                    )}
+                </div>
+            );
+        };
+
+
+        // --- COMPONENTE PRINCIPAL DE LA APP ---
+        const DiagnosticoLegalApp = () => {
+            const [data, setData] = useState({
+                empleados: 5,
+                metodoContrato: 'promedio', // Inicia en 'promedio'
+                sueldoPromedio: PROMEDIO_SALARY_MXN,
+                precioFijoManual: PRECIO_CONTRATO_FIJO, 
+                
+                // CUMPLIMIENTO LEGAL (Preguntas) - INICIA TODO EN TRUE
+                contratosFirmados: true, 
+                dc2: true,
+                dc3: true,
+                dc4: true,
+                nom035: true,
+                marca: true,
+                avisoPrivacidad: true,
+                reglamentoInterior: true, 
+                
+                // ESTADO DE INVERSIÓN (Checkbox para cotizar) - INICIA TODO EN TRUE (INCLUIR)
+                checkContratos: true,
+                checkPaquete: true,
+                checkRIT: true,
+                checkMarca: true,
+                checkAviso: true, 
+                
+                modal: { isOpen: false, title: '', content: null },
+                selectedOption: null, // Estado para opción seleccionada en el modal (Inicia en null)
+            });
+
+            // MANEJADOR GENERAL DE INPUTS Y TOGGLES
+            const handleChange = (e) => {
+                const { name, value, type, checked } = e.target;
+                
+                let newValue;
+                if (type === 'checkbox') {
+                    newValue = checked;
+                } else {
+                    newValue = value; 
+                }
+
+                // Si cambia cualquier input, resetear la opción de pago seleccionada
+                setData(prev => ({
+                    ...prev,
+                    [name]: newValue,
+                    selectedOption: null, // REINICIAR OPCIÓN
+                }));
+            };
+
+
+            const handleToggleChange = (name, value) => {
+                setData(prev => ({ ...prev, [name]: value, selectedOption: null })); // REINICIAR OPCIÓN
+            };
+
+            // Función para manejar los checkboxes de inversión (Se usa para deseleccionar módulos)
+            const handleInvestmentCheck = (name, checked) => {
+                setData(prev => ({
+                    ...prev,
+                    [name]: checked,
+                    selectedOption: null, // REINICIAR OPCIÓN
+                }));
+            };
+            
+            // HANDLER PARA SELECCIONAR OPCIÓN DENTRO DEL MODAL
+            const handleOptionChange = (option) => {
+                setData(prev => ({ ...prev, selectedOption: option }));
+            };
+
+
+            // MODAL FUNCTIONS
+            const openModal = (title, content) => {
+                setData(prev => ({
+                    ...prev,
+                    modal: { isOpen: true, title, content }
+                }));
+            };
+
+            const closeModal = () => {
+                setData(prev => ({
+                    ...prev,
+                    modal: { isOpen: false, title: '', content: null },
+                    // Mantener selectedOption al cerrar, se usará para el display
+                }));
+            };
+            
+            // Función para confirmar la opción y cerrar el modal
+            const confirmOption = () => {
+                // Función placeholder, ya que el modal se cierra con el click en la opción
+            };
+            // END MODAL FUNCTIONS
+
+            // --- CÁLCULO DE SUELDO BASE ---
+            const sueldoBaseMensual = useMemo(() => {
+                const sueldoPromedioNum = parseFloat(data.sueldoPromedio) || MIN_SALARY_MXN;
+
+                if (data.metodoContrato === 'promedio') {
+                    return sueldoPromedioNum;
+                }
+                return MIN_SALARY_MXN;
+            }, [data.metodoContrato, data.sueldoPromedio]);
+            
+            // --- LÓGICA DE CÁLCULO Y SCORING (SE EJECUTA AUTOMÁTICAMENTE CON CADA CAMBIO) ---
+            const {
+                precioContrato,
+                presupuestoInversion,
+                totalRiesgo,
+                score,
+                avatarStatus,
+                riesgosDetalle,
+                inversionVsRiesgo,
+                costoContratos, 
+                costoPaquete,   
+                costoRIT,     
+                costoMarca,     
+                costoContratosFinal, 
+                costoPaqueteFinal,
+                costoRITFinal,
+                costoMarcaFinal,
+                costoAvisoFinal,
+                // PROPIEDADES DE PAGO
+                montoDescuento5,
+                totalConDescuento5,
+                montoDescuento10,
+                totalConDescuento10,
+                montoDescuento15,
+                totalConDescuento15,
+                pagoMensual3MSI,
+                // NUEVAS VARIABLES PARA EL CÁLCULO DINÁMICO DE RIESGO
+                inversionConDescuentoSeleccionado,
+            } = useMemo(() => {
+                const { empleados, metodoContrato, contratosFirmados, dc2, dc3, dc4, nom035, marca, avisoPrivacidad, reglamentoInterior, precioFijoManual, checkContratos, checkPaquete, checkRIT, checkMarca, selectedOption } = data;
+                
+                const numEmpleados = parseFloat(empleados) || 0;
+                const precioFijo = parseFloat(precioFijoManual) || 0;
+
+                const sueldoBaseDiario = sueldoBaseMensual / 30;
+
+                // 1. Precio por Contrato (Costo por empleado)
+                let precioContratoCalculado = 0;
+                switch (metodoContrato) {
+                    case 'minimo':
+                        precioContratoCalculado = MIN_SALARY_MXN * 0.25;
+                        break;
+                    case 'promedio':
+                        precioContratoCalculado = sueldoBaseMensual * 0.25; 
+                        break;
+                    case 'fijo':
+                    default:
+                        precioContratoCalculado = precioFijo; 
+                        break;
+                }
+                const precioContratoTotal = precioContratoCalculado * numEmpleados;
+
+                // 2. Cálculo Condicional de Costos de Inversión
+                const costoContratosBase = contratosFirmados ? 0 : precioContratoTotal; 
+                const necesitaCapacitacion = !dc2 || !dc3 || !dc4 || !nom035;
+                const COSTO_PAQUETE_DC_FORMULA = precioContratoTotal * 0.75; 
+                const costoPaqueteBase = necesitaCapacitacion ? COSTO_PAQUETE_DC_FORMULA : 0;
+                const costoRITBase = reglamentoInterior ? 0 : COSTO_RIT; 
+                const costoMarcaBase = marca ? 0 : COSTO_MARCA_IMPI;
+
+                const costoContratosFinal = checkContratos ? costoContratosBase : 0;
+                const costoPaqueteFinal = checkPaquete ? costoPaqueteBase : 0;
+                const costoRITFinal = checkRIT ? costoRITBase : 0;
+                const costoMarcaFinal = checkMarca ? costoMarcaBase : 0;
+                const costoAviso = 0; 
+                const costoAvisoFinalCalculado = !avisoPrivacidad ? costoAviso : 0; 
+
+                const presupuestoTotal = costoContratosFinal + costoPaqueteFinal + costoRITFinal + costoMarcaFinal + costoAvisoFinalCalculado; 
+
+                // --- CÁLCULO DE OPCIONES DE PAGO ---
+                const MESES_MSI = 3;
+                
+                // Descuento 5%
+                const montoDescuento5Calculado = presupuestoTotal * 0.05;
+                const totalConDescuento5Calculado = presupuestoTotal - montoDescuento5Calculado;
+                
+                // Descuento 10%
+                const montoDescuento10Calculado = presupuestoTotal * 0.10;
+                const totalConDescuento10Calculado = presupuestoTotal - montoDescuento10Calculado;
+                
+                // Descuento 15%
+                const montoDescuento15Calculado = presupuestoTotal * 0.15;
+                const totalConDescuento15Calculado = presupuestoTotal - montoDescuento15Calculado;
+
+                // Pago a 3 Meses Sin Intereses (MSI)
+                const pagoMensual3MSICalculado = presupuestoTotal / MESES_MSI;
+
+                // DETERMINAR LA INVERSIÓN FINAL CON EL DESCUENTO SELECCIONADO
+                let inversionConDescuentoSeleccionadoCalculado = presupuestoTotal;
+                if (selectedOption === 'desc5') {
+                    inversionConDescuentoSeleccionadoCalculado = totalConDescuento5Calculado;
+                } else if (selectedOption === 'desc10') {
+                    inversionConDescuentoSeleccionadoCalculado = totalConDescuento10Calculado;
+                } else if (selectedOption === 'desc15') {
+                    inversionConDescuentoSeleccionadoCalculado = totalConDescuento15Calculado;
+                }
+                // Si es MSI o nulo, se mantiene presupuestoTotal, ya que el costo sigue siendo el 100% (sin descuento)
+
+                // 3. Cálculo de Riesgos 
+                let riesgoIndemnizacion = 0;
+                if (!contratosFirmados) {
+                    const indemnizacionBase = RIESGO_INDEMNIZACION_MESES * sueldoBaseMensual;
+                    const indemnizacionAnual = RIESGO_INDEMNIZACION_ANOS * sueldoBaseDiario * 1; 
+                    riesgoIndemnizacion = (indemnizacionBase + indemnizacionAnual) * numEmpleados;
+                }
+                let riesgoCapacitacion = 0;
+                if (!dc2 || !dc3 || !dc4) { 
+                    riesgoCapacitacion = MULTA_DC_PROMEDIO_UMA * UMA_VALUE;
+                }
+                let riesgoNom035 = nom035 ? 0 : MULTA_DC_PROMEDIO_UMA * UMA_VALUE; 
+                let riesgoRIT = reglamentoInterior ? 0 : MULTA_RIT_PROMEDIO_UMA * UMA_VALUE; 
+                let riesgoMarca = marca ? 0 : RIESGO_MARCA_FIJO;
+                let riesgoAviso = avisoPrivacidad ? 0 : RIESGO_AVISO_FIJO;
+
+                const totalRiesgoCalculado = riesgoIndemnizacion + riesgoCapacitacion + riesgoNom035 + riesgoRIT + riesgoMarca + riesgoAviso;
+
+                // 4. Score y Avatar
+                let scoreCalculado = 0;
+                if (contratosFirmados) scoreCalculado += 25;
+                if (dc2) scoreCalculado += 5;
+                if (dc3) scoreCalculado += 5;
+                if (dc4) scoreCalculado += 5;
+                if (nom035) scoreCalculado += 10;
+                if (reglamentoInterior) scoreCalculado += 20; 
+                if (marca) scoreCalculado += 20;
+                if (avisoPrivacidad) scoreCalculado += 10; 
+
+                let avatar = { emoji: '🛡️', color: 'text-green-400', texto: 'Bien protegido' }; 
+                let colorBarra = 'bg-green-500';
+
+                if (scoreCalculado < 60) {
+                    avatar = { emoji: '💀', color: 'text-red-400', texto: 'Riesgo crítico' }; 
+                    colorBarra = 'bg-red-500';
+                } else if (scoreCalculado < 80) {
+                    avatar = { emoji: '⚠️', color: 'text-orange-400', texto: 'Riesgo alto' }; 
+                    colorBarra = 'bg-orange-500';
+                } else if (scoreCalculado < 90) {
+                    avatar = { emoji: '😟', color: 'text-yellow-400', texto: 'Riesgo moderado' }; 
+                    colorBarra = 'bg-yellow-500';
+                }
+
+                // CÁLCULO DE INVERSIÓN VS RIESGO USANDO EL MONTO AJUSTADO
+                const inversionVsRiesgoCalculado = totalRiesgoCalculado > 0 
+                    ? (inversionConDescuentoSeleccionadoCalculado / totalRiesgoCalculado) * 100 
+                    : 0; 
+                const inversionVsRiesgoFinal = (totalRiesgoCalculado === 0 && inversionConDescuentoSeleccionadoCalculado === 0) ? 0 : inversionVsRiesgoCalculado;
+
+                const riesgosDetalleCalculado = {
+                    indemnizacion: riesgoIndemnizacion,
+                    capacitacion: riesgoCapacitacion,
+                    nom035: riesgoNom035,
+                    reglamentoInterior: riesgoRIT, 
+                    marca: riesgoMarca,
+                    aviso: riesgoAviso,
+                };
+
+
+                return {
+                    precioContrato: precioContratoCalculado,
+                    presupuestoInversion: presupuestoTotal,
+                    totalRiesgo: totalRiesgoCalculado,
+                    score: scoreCalculado,
+                    avatarStatus: { ...avatar, colorBarra },
+                    riesgosDetalle: riesgosDetalleCalculado, 
+                    inversionVsRiesgo: inversionVsRiesgoFinal,
+                    costoContratos: costoContratosBase,
+                    costoPaquete: costoPaqueteBase,
+                    costoRIT: costoRITBase,
+                    costoMarca: costoMarcaBase,
+                    costoContratosFinal,
+                    costoPaqueteFinal,
+                    costoRITFinal,
+                    costoMarcaFinal,
+                    costoAvisoFinal: costoAviso,
+                    
+                    // RETORNA PROPIEDADES DE PAGO
+                    montoDescuento5: montoDescuento5Calculado,
+                    totalConDescuento5: totalConDescuento5Calculado,
+                    montoDescuento10: montoDescuento10Calculado,
+                    totalConDescuento10: totalConDescuento10Calculado,
+                    montoDescuento15: montoDescuento15Calculado,
+                    totalConDescuento15: totalConDescuento15Calculado,
+                    pagoMensual3MSI: pagoMensual3MSICalculado,
+                    inversionConDescuentoSeleccionado: inversionConDescuentoSeleccionadoCalculado, // Añadir la inversión final para el análisis
+                };
+            }, [data, sueldoBaseMensual]); 
+
+            // Función para abrir el modal de opciones de pago
+            const openPaymentOptionsModal = () => {
+                if (presupuestoInversion === 0) {
+                     alert("Añade ítems de inversión al presupuesto para ver las opciones de pago.");
+                     return;
+                }
+                
+                // Objeto con todos los cálculos necesarios para pasar al componente del modal
+                const calculos = { 
+                    presupuestoInversion, totalConDescuento5, montoDescuento5, 
+                    totalConDescuento10, montoDescuento10, totalConDescuento15, 
+                    montoDescuento15, pagoMensual3MSI 
+                };
+
+                // Renderizamos el componente dentro del modal, pasándole el estado y los handlers
+                const paymentModalContent = (
+                    <PaymentOptionsContent 
+                        selectedOption={data.selectedOption} // Pasa el valor actual del estado
+                        calculos={calculos}
+                        closeModal={closeModal} // Pasa la función para cerrar
+                        handleOptionChange={handleOptionChange} // Pasa el handler que actualiza el estado
+                    />
+                );
+
+                openModal("Selecciona tu Opción de Pago", paymentModalContent);
+            };
+
+
+            const printDiagnosis = () => {
+                window.print();
+            };
+
+            const toggleStyle = "px-4 py-2 font-semibold text-sm rounded-full shadow-lg transition-colors duration-150 ease-in-out";
+
+            // --- OTROS COMPONENTES AUXILIARES (Funciones de RiskDetail, AvatarDisplay, etc.) se mantienen igual.
+            const RiskDetail = ({ title, amount, fundamento, sectionKey }) => {
+                const isHighRisk = amount > 0;
+                const bgColor = isHighRisk ? 'bg-red-50' : 'bg-green-50';
+                const textColor = isHighRisk ? 'text-red-700' : 'text-green-700';
+
+                const openModalHandler = () => {
+                    openModal(`Base Jurídica: ${title}`, fundamento);
+                };
+
+                return (
+                    <>
+                    <div className={`flex justify-between items-center p-3 rounded-lg ${bgColor} mb-0`}>
+                        <span className="text-sm font-medium text-gray-700 card-text-dark">{title}</span>
+                        <div className="flex items-center space-x-2">
+                            <span className={`text-sm font-bold ${textColor}`}>
+                                {isHighRisk ? '🚨 ' : '✅ '}
+                                {formatSubtotal(amount)}
+                            </span>
+                            {isHighRisk && (
+                                <button 
+                                    onClick={openModalHandler} 
+                                    className="bg-gray-200 text-blue-800 p-1 rounded-full text-xs font-semibold hover:bg-blue-300 transition no-print"
+                                    title="Ver Base Jurídica"
+                                >
+                                    ⚖️
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                    </>
+                );
+            };
+
+            const AvatarDisplay = ({ score, status }) => {
+                const displayScore = score.toFixed(0);
+                const displayStatus = status;
+
+                return (
+                    <div className="flex flex-col items-center p-4 bg-gray-50 rounded-xl">
+                        <div className={`text-8xl mb-2 transition-transform duration-500 ${displayStatus.color}`}>{displayStatus.emoji}</div>
+                        <div className="text-center">
+                            <p className="text-2xl font-black text-gray-800 card-text-dark">{displayStatus.texto}</p>
+                            <p className={`text-sm font-semibold ${displayStatus.color}`}>Score: {displayScore}/100</p>
+                        </div>
+                        <div className="w-full h-2 bg-gray-200 rounded-full mt-3 overflow-hidden">
+                            <div 
+                                className={`h-full rounded-full transition-all duration-700 ease-out ${displayStatus.colorBarra}`} 
+                                style={{ width: `${displayScore}%` }}
+                            ></div>
+                        </div>
+                    </div>
+                );
+            };
+            
+            const ToggleSwitch = ({ label, name, value, onChange }) => (
+                <div className="flex justify-between items-center py-2">
+                    <label className="text-gray-700 font-medium card-text-dark">{label}</label>
+                    <div className="flex space-x-2 toggle-container">
+                        <button
+                            onClick={() => onChange(name, true)}
+                            className={`${toggleStyle} ${value ? 'bg-green-600 text-white' : 'bg-gray-200 text-gray-700 hover:bg-green-100'}`}
+                        >
+                            Sí
+                        </button>
+                        <button
+                            onClick={() => onChange(name, false)}
+                            className={`${toggleStyle} ${!value ? 'bg-red-600 text-white' : 'bg-gray-200 text-gray-700 hover:bg-red-100'}`}
+                        >
+                            No
+                        </button>
+                    </div>
+                    <span className="font-semibold text-sm print-only card-text-dark">
+                        {value ? 'Sí' : 'No'}
+                    </span>
+                </div>
+            );
+            
+            // --- DEFINICIONES DE FUNDAMENTOS JURÍDICOS (NECESARIOS PARA RiskDetail) ---
+            const fundamentoIndemnizacion = (sueldo) => (
+                <>
+                    <h4 className="font-bold text-gray-900">CONTRATOS INDIVIDUALES DE TRABAJO</h4>
+                    <p className="font-semibold text-gray-800 mt-2">Ley aplicable: Ley Federal del Trabajo (LFT)</p>
+                    <ul className="list-disc pl-5 mt-2 space-y-1">
+                        <li>Art. 20: Se entiende por relación de trabajo, cualquiera que sea el acto que le dé origen, la prestación de un trabajo personal subordinado a una persona, mediante el pago de un salario. La prestación de un trabajo produce los mismos efectos que un contrato.</li>
+                        <li>Art. 24: Las condiciones de trabajo deben hacerse constar por escrito. Se harán dos ejemplares, por lo menos, de los cuales quedará uno en poder de cada parte.</li>
+                        <li>Art. 26: La <strong className="font-bold">falta del escrito</strong> a que se refieren los artículos 24 y 25 no priva al trabajador de los derechos que deriven de las normas de trabajo, pues se <strong className="font-bold">imputará al patrón la falta de esa formalidad</strong >.</li>
+                    </ul>
+
+                    <h4 className="font-bold text-gray-900 mt-4">DESPIDO INJUSTIFICADO Y SANCIONES</h4>
+                    <ul className="list-disc pl-5 mt-2 space-y-1">
+                        <li>Art. 48: El trabajador despedido injustificadamente podrá solicitar la reinstalación o la <strong className="font-bold">indemnización correspondiente</strong>.</li>
+                        <li>Art. 50 fracción II: Si la relación de trabajo fuere por tiempo indeterminado, la indemnización consistirá en <strong className="font-bold">veinte días de salario por cada uno de los años de servicios prestados</strong>.</li>
+                        <li>Art. 50 fracción III: Además, se pagará el importe de <strong className="font-bold">tres meses de salario</strong > y los <strong className="font-bold">salarios vencidos</strong > (hasta por un período máximo de doce meses) e intereses generados (2% mensual sobre quince meses de salario, si el proceso se alarga).</li>
+                    </ul>
+                    <p className="font-semibold pt-4">Cálculo en la app (Estimado): Incluye 3 meses de salario mensual + 20 días de salario por año (simulando 1 año de antigüedad promedio), multiplicado por el número de empleados sin contrato. (Sueldo mensual base: {formatCurrency(sueldo)})</p>
+                </>
+            );
+
+            const fundamentoCapacitacion = (monto) => (
+                <>
+                    <h4 className="font-bold text-gray-900">CAPACITACIÓN Y ADIESTRAMIENTO (DC-2, DC-3, DC-4)</h4>
+                    <p className="font-semibold text-gray-800 mt-2">Ley aplicable: Ley Federal del Trabajo (LFT)</p>
+                    <ul className="list-disc pl-5 mt-2 space-y-1">
+                        <li>Art. 132 fracción XV / Art. 153-A a 153-X: Es <strong className="font-bold">obligación de los patrones</strong> proporcionar capacitación y adiestramiento, lo que incluye la presentación de **planes y programas (DC-2), la emisión de constancias de habilidades (DC-3)** y el control de listas **(DC-4)**.</li>
+                    </ul>
+                    <h4 className="font-bold text-gray-900 mt-4">SANCIONES</h4>
+                    <ul className="list-disc pl-5 mt-2 space-y-1">
+                        <li>Art. 994 fracción V: Multa de <strong className="font-bold">doscientas cincuenta a cinco mil (250 a 5,000) UMA</strong> al patrón que no cumpla con la obligación de proporcionar capacitación.</li>
+                        <li>Art. 1002: Multa de <strong className="font-bold">cincuenta a cinco mil (50 a 5,000) UMA</strong> por violaciones a normas de trabajo no sancionadas específicamente.</li>
+                    </ul>
+                    <p className="font-semibold pt-4">Cálculo en la app (promedio): {MULTA_DC_PROMEDIO_UMA.toLocaleString()} UMA, equivalente a {formatCurrency(monto)}.</p>
+                </>
+            );
+
+            const fundamentoNOM035 = (monto) => (
+                <>
+                    <h4 className="font-bold text-gray-900">LFT y NOM-035 (FACTORES DE RIESGO PSICOSOCIAL)</h4>
+                    <p className="font-semibold text-gray-800 mt-2">Ley aplicable: Ley Federal del Trabajo (LFT)</p>
+                    <ul className="list-disc pl-5 mt-2 space-y-1">
+                        <li>Art. 132 Fracc. XVI y XVII: Es obligación del patrón <strong className="font-bold">cumplir con las disposiciones de seguridad y salud</strong> en el trabajo y con las <strong className="font-bold">Normas Oficiales Mexicanas (NOM)</strong >, incluyendo la NOM-035 que previene riesgos psicosociales.</li>
+                    </ul>
+                    <h4 className="font-bold text-gray-900 mt-4">SANCIONES</h4>
+                    <ul className="list-disc pl-5 mt-2 space-y-1">
+                        <li>Art. 994 fracción V: Multa de <strong className="font-bold">doscientas cincuenta a cinco mil (250 a 5,000) UMA</strong> por incumplir normas de seguridad e higiene (aplica a la NOM-035).</li>
+                        <li>Art. 1004-A: Multa de <strong className="font-bold">doscientas cincuenta a cinco mil (250 a 5,000) UMA</strong> al patrón que <strong className="font-bold">no permita la inspección y vigilancia</strong > de las autoridades del trabajo.</li>
+                    </ul>
+                    <p className="font-semibold pt-4">Cálculo en la app (promedio): {MULTA_DC_PROMEDIO_UMA.toLocaleString()} UMA, equivalente a {formatCurrency(monto)}.</p>
+                </>
+            );
+
+            const fundamentoRIT = (monto) => (
+                <>
+                    <h4 className="font-bold text-gray-900">REGLAMENTO INTERIOR DE TRABAJO (RIT)</h4>
+                    <p className="font-semibold text-gray-800 mt-2">Ley aplicable: Ley Federal del Trabajo (LFT)</p>
+                    <ul className="list-disc pl-5 mt-2 space-y-1">
+                        <li>Art. 422: El RIT es un conjunto de <strong className="font-bold">disposiciones obligatorias</strong> que detalla horarios, permisos, días de pago y disposiciones disciplinarias.</li>
+                        <li>Art. 425: El reglamento debe ser elaborado por una comisión mixta y <strong className="font-bold">depositado ante el Centro de Conciliación o Tribunal</strong >.</li>
+                    </ul>
+                    <h4 className="font-bold text-gray-900 mt-4">SANCIONES</h4>
+                    <ul className="list-disc pl-5 mt-2 space-y-1">
+                        <li>Art. 1001: Multa de <strong className="font-bold">cincuenta a quinientas (50 a 500) UMA</strong> al patrón que viole las normas contenidas en el RIT.</li>
+                        <li>Art. 1002: Multa de <strong className="font-bold">cincuenta a cinco mil (50 a 5,000) UMA</strong> por otras violaciones no sancionadas específicamente.</li>
+                        <li>Art. 1004-A: Multa de <strong className="font-bold">250 a 5,000 UMA</strong> si se impide la inspección.</li>
+                    </ul>
+                    <p className="font-semibold pt-4">Cálculo en la app (promedio): {MULTA_RIT_PROMEDIO_UMA.toLocaleString()} UMA, equivalente a {formatCurrency(monto)}.</p>
+                </>
+            );
+
+            const fundamentoMarca = (monto) => (
+                <>
+                    <h4 className="font-bold text-gray-900">MARCA REGISTRADA Y USO EXCLUSIVO</h4>
+                    <p className="font-semibold text-gray-800 mt-2">Ley aplicable: Ley Federal de Protección a la Propiedad Industrial (LFPPI)</p>
+                    <ul className="list-disc pl-5 mt-2 space-y-1">
+                        <li>Art. 170: El derecho al uso exclusivo de una marca se obtiene <strong className="font-bold">solo mediante su registro</strong> en el IMPI.</li>
+                        <li>Art. 171/172: El registro confiere el derecho de <strong className="font-bold">impedir a terceros usar una marca idéntica o semejante</strong> en grado de confusión.</li>
+                        <li>Art. 386 Fracc. XVII y XVIII: Es infracción usar una marca parecida en grado de confusión o usarla como elemento de un nombre comercial sin consentimiento.</li>
+                    </ul>
+                    <h4 className="font-bold text-gray-900 mt-4">SANCIONES</h4>
+                    <ul className="list-disc pl-5 mt-2 space-y-1">
+                        <li>Art. 388 Fracc. I: Multa hasta <strong className="font-bold">doscientas cincuenta mil (250,000) UMA</strong> por cada conducta infractora.</li>
+                        <li>Art. 388 Fracc. II: Multa adicional de <strong className="font-bold">mil (1,000) UMA por día</strong> en que persista la infracción.</li>
+                        <li>Riesgos Adicionales: <strong className="font-bold">Clausura temporal</strong> (hasta 90 días) o <strong className="font-bold">definitiva</strong> del establecimiento, y acción por <strong className="font-bold">daños y perjuicios</strong >.</li>
+                    </ul>
+                    <p className="font-semibold pt-4">Cálculo en la app (Estimado del Despacho): {formatCurrency(monto)}. El riesgo legal máximo potencial es de hasta {formatCurrency(250000 * UMA_VALUE)}.</p>
+                </>
+            );
+            
+            const fundamentoAviso = (monto) => (
+                <>
+                    <h4 className="font-bold text-gray-900">AVISO DE PRIVACIDAD</h4>
+                    <p className="font-semibold text-gray-800 mt-2">Ley aplicable: Ley Federal de Protección de Datos Personales en Posesión de los Particulares (LFPDPPP)</p>
+                    <ul className="list-disc pl-5 mt-2 space-y-1">
+                        <li>Art. 14: El responsable tiene la <strong className="font-bold">obligación de informar</strong> a través del aviso de privacidad sobre la existencia y características del tratamiento de los datos.</li>
+                        <li>Art. 58 Fracc. V: Es infracción <strong className="font-bold">omitir elementos</strong > en el aviso de privacidad.</li>
+                    </ul>
+                    <h4 className="font-bold text-gray-900 mt-4">SANCIONES</h4>
+                    <ul className="list-disc pl-5 mt-2 space-y-1">
+                        <li>Art. 59 Fracc. II: Multa de <strong className="font-bold">cien a ciento sesenta mil (100 a 160,000) UMA</strong> por faltas básicas.</li>
+                        <li>Art. 59 Fracc. III: Multa de <strong className="font-bold">doscientas a trescientas veinte mil (200 a 320,000) UMA</strong> por faltas graves.</li>
+                        <li>Riesgos Adicionales: Las sanciones se pueden <strong className="font-bold">duplicar</strong > en caso de tratarse de <strong className="font-bold">datos sensibles</strong > o por <strong className="font-bold">reincidencia</strong>.</li>
+                    </ul>
+                    <p className="font-semibold pt-4">Cálculo en la app (Estimado del Despacho): {formatCurrency(monto)}. El riesgo legal máximo potencial es de hasta {formatCurrency(160000 * UMA_VALUE)} o más.</p>
+                </>
+            );
+
+
+            return (
+                // El contenedor principal ocupa un gran porcentaje del ancho de la pantalla
+                <div className="max-w-[90%] mx-auto font-sans print-area"> 
+                    {/* MODAL DE FUNDAMENTO JURÍDICO (Se muestra encima de todo) */}
+                    <LegalModal 
+                        isOpen={data.modal.isOpen}
+                        title={data.modal.title}
+                        content={data.modal.content}
+                        onClose={closeModal}
+                    />
+
+                    <header className="text-center mb-8">
+                        {/* --- LOGO INSERTADO CON URL DE IMGUR --- */}
+                        <img 
+                            src="https://i.imgur.com/Nq5VC0M.png" 
+                            alt="Morales Nuño & Asociados - Certeza Legal" 
+                            className="mx-auto mb-4 w-48 sm:w-64 h-auto" 
+                        />
+                        <p className="text-xl text-white">Morales Nuño & Asociados | Evalúa el cumplimiento de tu negocio.</p>
+                        {/* FECHA DINÁMICA */}
+                        <p className="text-sm text-gray-400">Hermosillo, Sonora a {getCurrentDate()}</p>
+                    </header>
+
+                    {/* ESTRUCTURA DE 3 COLUMNAS (lg:grid-cols-3) */}
+                    <main className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+                        {/* --- COLUMNA 1 (Inputs y Cumplimiento) --- */}
+                        <div className="lg:col-span-1 space-y-6">
+                            <Card title="Datos de tu Negocio">
+                                <div className="mt-4">
+                                    <label htmlFor="empleados" className="block text-gray-700 font-medium mb-1 card-text-dark">
+                                        Número de empleados
+                                    </label>
+                                    <input
+                                        type="text"
+                                        id="empleados"
+                                        name="empleados"
+                                        value={data.empleados}
+                                        onChange={handleChange}
+                                        min="0"
+                                        className="w-full p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 card-text-dark"
+                                    />
+                                </div>
+                                <div className="mt-4">
+                                    <label className="block text-gray-700 font-medium mb-1 card-text-dark">
+                                        Método para calcular el precio del contrato
+                                    </label>
+                                    <select
+                                        name="metodoContrato"
+                                        value={data.metodoContrato}
+                                        onChange={handleChange}
+                                        className="w-full p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 card-text-dark"
+                                    >
+                                        <option value="fijo">Precio fijo</option>
+                                        <option value="minimo">25% del Salario Mínimo Mensual ({formatCurrency(MIN_SALARY_MXN * 0.25)})</option>
+                                        <option value="promedio">25% del Sueldo Promedio del Negocio</option>
+                                    </select>
+                                    {/* Campo de entrada para Precio Fijo */}
+                                    {data.metodoContrato === 'fijo' && (
+                                        <div className="mt-3">
+                                            <label htmlFor="precioFijoManual" className="block text-sm text-gray-600 mb-1 card-text-dark">
+                                                Precio Fijo por Contrato (MXN)
+                                            </label>
+                                            <input
+                                                type="text"
+                                                id="precioFijoManual"
+                                                name="precioFijoManual"
+                                                value={data.precioFijoManual}
+                                                onChange={handleChange}
+                                                min="0"
+                                                className="w-full p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 card-text-dark"
+                                            />
+                                        </div>
+                                    )}
+                                    {/* Campo de entrada para Sueldo Promedio */}
+                                    {data.metodoContrato === 'promedio' && (
+                                        <div className="mt-3">
+                                            <label htmlFor="sueldoPromedio" className="block text-sm text-gray-600 mb-1 card-text-dark">
+                                                Sueldo Promedio Mensual por empleado (MXN)
+                                            </label>
+                                            <input
+                                                type="text"
+                                                id="sueldoPromedio"
+                                                name="sueldoPromedio"
+                                                value={data.sueldoPromedio}
+                                                onChange={handleChange}
+                                                min="1"
+                                                className="w-full p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 card-text-dark"
+                                            />
+                                        </div>
+                                    )}
+                                </div>
+                            </Card>
+                            
+                            <Card title="Cumplimiento Legal y Obligaciones" className="space-y-4">
+                                <ToggleSwitch 
+                                    label="¿Tienen contratos laborales firmados?" 
+                                    name="contratosFirmados" 
+                                    value={data.contratosFirmados} 
+                                    onChange={handleToggleChange} 
+                                />
+                                <ToggleSwitch 
+                                    label="¿Cuentan con DC-2 (plan de capacitación)?" 
+                                    name="dc2" 
+                                    value={data.dc2} 
+                                    onChange={handleToggleChange} 
+                                />
+                                <ToggleSwitch 
+                                    label="¿Emiten DC-3 (constancias de habilidades)?" 
+                                    name="dc3" 
+                                    value={data.dc3} 
+                                    onChange={handleToggleChange} 
+                                />
+                                <ToggleSwitch 
+                                    label="¿Presentan DC-4 (informe anual)?" 
+                                    name="dc4" 
+                                    value={data.dc4} 
+                                    onChange={handleToggleChange} 
+                                />
+                                <ToggleSwitch 
+                                    label="¿Cumplen NOM-035 (Factores de riesgo psicosocial)?" 
+                                    name="nom035" 
+                                    value={data.nom035} 
+                                    onChange={handleToggleChange} 
+                                />
+                                <ToggleSwitch 
+                                    label="¿Cuentan con Reglamento Interior de Trabajo (RIT)?" 
+                                    name="reglamentoInterior" 
+                                    value={data.reglamentoInterior} 
+                                    onChange={handleToggleChange} 
+                                />
+                                <ToggleSwitch 
+                                    label="¿Tienen marca registrada en el IMPI?" 
+                                    name="marca" 
+                                    value={data.marca} 
+                                    onChange={handleToggleChange} 
+                                />
+                                <ToggleSwitch 
+                                    label="¿Cuentan con Aviso de Privacidad?" 
+                                    name="avisoPrivacidad" 
+                                    value={data.avisoPrivacidad} 
+                                    onChange={handleToggleChange} 
+                                />
+                            </Card>
+                        </div>
+
+                        {/* --- COLUMNA 2 (Estado y Riesgo Económico) --- */}
+                        <div className="lg:col-span-1 space-y-6">
+                            
+                            {/* Avatar */}
+                            <Card title="Estado de Cumplimiento">
+                                <AvatarDisplay score={score} status={avatarStatus} />
+                            </Card>
+
+                            {/* Riesgos Económicos */}
+                            <Card title="Riesgo Económico Total (Estimado)">
+                                <p className="text-3xl font-black text-red-700 mb-4 card-text-dark">
+                                    <span className="underline">
+                                        {formatSubtotal(totalRiesgo)}
+                                    </span>
+                                </p>
+                                <div className="space-y-2">
+                                    <RiskDetail 
+                                        title="Indemnización por Despido" 
+                                        amount={riesgosDetalle.indemnizacion} 
+                                        sectionKey="indemnizacion"
+                                        fundamento={fundamentoIndemnizacion(sueldoBaseMensual)}
+                                    />
+                                    <RiskDetail 
+                                        title={`Multa media por Capacitación (${MULTA_DC_PROMEDIO_UMA.toLocaleString()} UMA)`} 
+                                        amount={riesgosDetalle.capacitacion} 
+                                        sectionKey="capacitacion"
+                                        fundamento={fundamentoCapacitacion(riesgosDetalle.capacitacion)}
+                                    />
+                                    <RiskDetail 
+                                        title={`Multa media por NOM-035 (${MULTA_DC_PROMEDIO_UMA.toLocaleString()} UMA)`} 
+                                        amount={riesgosDetalle.nom035} 
+                                        sectionKey="nom035"
+                                        fundamento={fundamentoNOM035(riesgosDetalle.nom035)}
+                                    />
+                                    <RiskDetail 
+                                        title={`Multa RIT (${MULTA_RIT_PROMEDIO_UMA.toLocaleString()} UMA)`} 
+                                        amount={riesgosDetalle.reglamentoInterior} 
+                                        sectionKey="reglamentoInterior"
+                                        fundamento={fundamentoRIT(riesgosDetalle.reglamentoInterior)}
+                                    />
+                                    <RiskDetail 
+                                        title="Riesgo por No tener Marca (Estimado)" 
+                                        amount={riesgosDetalle.marca} 
+                                        sectionKey="marca"
+                                        fundamento={fundamentoMarca(riesgosDetalle.marca)}
+                                    />
+                                    <RiskDetail 
+                                        title="Riesgo por No tener Aviso de Privacidad (Estimado)" 
+                                        amount={riesgosDetalle.aviso} 
+                                        sectionKey="aviso"
+                                        fundamento={fundamentoAviso(riesgosDetalle.aviso)}
+                                    />
+                                </div>
+                            </Card>
+                        </div>
+                        
+                        {/* --- COLUMNA 3 (Inversión y Análisis) --- */}
+                        <div className="lg:col-span-1 space-y-6">
+                            {/* Presupuesto de Inversión */}
+                            <Card title="Inversión para Solución (Presupuesto)">
+                                <p className="text-3xl font-black text-green-700 mb-4 card-text-dark">{formatSubtotal(presupuestoInversion)}</p>
+                                <div className="space-y-2 text-gray-700 card-text-dark">
+                                    
+                                    {/* CONTRATOS LABORALES */}
+                                    <InvestmentCheckbox
+                                        label={`Contratos Laborales (${data.empleados}x)`}
+                                        name="checkContratos"
+                                        totalCostBase={costoContratos}
+                                        costFinal={costoContratosFinal}
+                                        checked={data.checkContratos}
+                                        onChange={handleInvestmentCheck}
+                                    />
+                                    
+                                    {/* PAQUETE CAPACITACIÓN */}
+                                    <InvestmentCheckbox
+                                        label="Paquete Capacitación (DC-2, 3, 4, NOM-035)"
+                                        name="checkPaquete"
+                                        totalCostBase={costoPaquete}
+                                        costFinal={costoPaqueteFinal}
+                                        checked={data.checkPaquete}
+                                        onChange={handleInvestmentCheck}
+                                    />
+
+                                    {/* REGLAMENTO INTERIOR */}
+                                    <InvestmentCheckbox
+                                        label="Reglamento Interior de Trabajo"
+                                        name="checkRIT"
+                                        totalCostBase={costoRIT}
+                                        costFinal={costoRITFinal}
+                                        checked={data.checkRIT}
+                                        onChange={handleInvestmentCheck}
+                                    />
+
+                                    {/* REGISTRO DE MARCA IMPI */}
+                                    <InvestmentCheckbox
+                                        label="Registro de Marca IMPI"
+                                        name="checkMarca"
+                                        totalCostBase={costoMarca}
+                                        costFinal={costoMarcaFinal}
+                                        checked={data.checkMarca}
+                                        onChange={handleInvestmentCheck}
+                                    />
+                                    
+                                    {/* AVISO DE PRIVACIDAD (CORTESÍA) */}
+                                    <InvestmentCheckbox
+                                        label="Aviso de Privacidad (CORTESÍA)"
+                                        name="checkAviso"
+                                        totalCostBase={costoAvisoFinal}
+                                        costFinal={costoAvisoFinal}
+                                        checked={data.checkAviso}
+                                        onChange={handleInvestmentCheck}
+                                    />
+                                    
+                                    <div className="pt-2 flex justify-between text-lg font-bold border-t border-gray-200 mt-2">
+                                        <span>SUBTOTAL INVERSIÓN:</span>
+                                        <span>{formatSubtotal(presupuestoInversion)}</span>
+                                    </div>
+
+                                    {/* SECCIÓN DE RESULTADO DE OPCIÓN DE PAGO SELECCIONADA */}
+                                    {data.selectedOption && presupuestoInversion > 0 && (
+                                        <div className="p-3 bg-blue-50 rounded-lg mt-3 border border-blue-300">
+                                            <h4 className="text-base font-bold text-blue-700 mb-1">Tu Opción Seleccionada:</h4>
+                                            
+                                            {/* Descuentos */}
+                                            {(data.selectedOption === 'desc5' || data.selectedOption === 'desc10' || data.selectedOption === 'desc15') && (() => {
+                                                let percent, total, saved;
+                                                if (data.selectedOption === 'desc5') {
+                                                    [percent, total, saved] = ['5%', totalConDescuento5, montoDescuento5];
+                                                } else if (data.selectedOption === 'desc10') {
+                                                    [percent, total, saved] = ['10%', totalConDescuento10, montoDescuento10];
+                                                } else { // desc15
+                                                    [percent, total, saved] = ['15%', totalConDescuento15, montoDescuento15];
+                                                }
+                                                return (
+                                                    <p className="text-md text-gray-800">
+                                                        Contado (<span className="font-bold">{percent}</span>): <span className="font-semibold">Invertirías</span> <span className="text-blue-700 text-lg font-extrabold">{formatSubtotal(total)}</span>
+                                                        <br />
+                                                        <span className="text-sm text-gray-600">(Salvarías: {formatSubtotal(saved)})</span>
+                                                    </p>
+                                                );
+                                            })()}
+
+                                            {/* MSI */}
+                                            {data.selectedOption === 'msi3' && (
+                                                <p className="text-md text-gray-800 font-bold">
+                                                    3 MSI: Pagos de <span className="text-blue-700 text-lg font-extrabold">{formatSubtotal(pagoMensual3MSI)}</span> x 3 meses
+                                                </p>
+                                            )}
+                                        </div>
+                                    )}
+                                    {/* FIN SECCIÓN */}
+
+                                </div>
+                            </Card>
+                            
+                            {/* Análisis Inversión vs Riesgo */}
+                            <Card title="Análisis Inversión vs. Riesgo" className="text-center">
+                                <p className="text-gray-700 mb-3 card-text-dark">
+                                    {/* Usamos la inversión final con descuento/opción para el cálculo */}
+                                    La inversión de <strong className="font-bold">{formatSubtotal(inversionConDescuentoSeleccionado)}</strong> representa el 
+                                    <span className="text-blue-700 font-extrabold text-2xl mx-1 card-text-dark">
+                                        {inversionVsRiesgo.toFixed(2)}%
+                                    </span> 
+                                    del Riesgo Total (<span className="underline">{formatSubtotal(totalRiesgo)}</span>) al que estás expuesto.
+                                </p>
+                                <p className="text-lg font-semibold text-gray-800 card-text-dark">
+                                    "No te preocupes: hoy puedes evolucionar tu negocio al siguiente nivel. Morales Nuño & Asociados te respalda."
+                                </p>
+                            </Card>
+                            
+                            {/* --- SECCIÓN DE OPCIONES DE PAGO --- */}
+                            <Card title="Opciones de Pago Especiales" className="space-y-4">
+                                <p className="text-gray-700 card-text-dark text-center font-medium">
+                                    ¡Queremos que te sientas seguro! Consulta nuestras promociones de pago.
+                                </p>
+
+                                {/* BOTÓN QUE ABRE EL MODAL */}
+                                <button
+                                    onClick={openPaymentOptionsModal}
+                                    className={`w-full font-bold py-3 px-4 rounded-xl shadow-lg transition duration-150 transform hover:scale-105 no-print 
+                                        ${presupuestoInversion > 0 ? 'bg-indigo-600 hover:bg-indigo-700 text-white' : 'bg-gray-400 text-gray-800 cursor-not-allowed'}`}
+                                    disabled={presupuestoInversion === 0}
+                                >
+                                    {presupuestoInversion > 0 ? '🤝 ¡Sí, quiero un presupuesto con estas opciones!' : 'Añade ítems al presupuesto'}
+                                </button>
+
+                                {presupuestoInversion === 0 && (
+                                    <p className="text-sm text-center text-gray-500 card-text-dark">Añade ítems de inversión al presupuesto para ver las opciones de pago.</p>
+                                )}
+                                
+                            </Card>
+                            {/* --- FIN DE LA NUEVA SECCIÓN --- */}
+
+
+                            {/* Botones de acción (no-print) */}
+                            <div className="no-print space-y-4">
+                                <button 
+                                    onClick={printDiagnosis} 
+                                    className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-xl shadow-lg transition duration-150"
+                                >
+                                    🖨️ Imprimir / Guardar en PDF
+                                </button>
+                            </div>
+
+                        </div>
+                    </main>
+
+                </div>
+            );
+        };
+
+        // --- RENDERIZADO ---
+        const container = document.getElementById('root');
+        const root = ReactDOM.createRoot(container);
+        root.render(<DiagnosticoLegalApp />);
+
+    </script>
+</body>
+</html>
